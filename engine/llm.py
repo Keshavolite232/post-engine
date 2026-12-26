@@ -4,11 +4,11 @@
   ollama (FREE)               - a model running on your own computer via Ollama (ollama.com).
   claude (paid)               - the Claude API.
 
-All return replies validated against a Pydantic model.
+`structured()` sends a prompt (plus optional pictures) and returns a reply validated
+against a Pydantic model.
 """
-import json
+import base64
 import os
-import re
 import threading
 import time
 
@@ -25,14 +25,15 @@ GEMINI_MIN_GAP = float(os.environ.get("GEMINI_MIN_GAP", "4"))
 # --- local (Ollama) settings
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 LOCAL_MODEL = os.environ.get("ENGINE_LOCAL_MODEL", "qwen3:8b")
-NUM_CTX = int(os.environ.get("ENGINE_NUM_CTX", "16384"))  # tokens of context the model gets
+NUM_CTX = int(os.environ.get("ENGINE_NUM_CTX", "16384"))
+
 # --- Claude settings
 CLAUDE_MODEL = os.environ.get("ENGINE_MODEL", "claude-opus-5-5")
 
-# How much text we may pack into one prompt. A local model has a much smaller
-# context window, so prompts are trimmed to fit (~4 characters per token).
+# A local model has a much smaller context window, so prompts are trimmed to fit.
 SMALL_CONTEXT = BACKEND == "ollama"
-PROMPT_CHARS = 36000 if SMALL_CONTEXT else 400000
+# The default local model can't see pictures, so they're skipped there.
+SUPPORTS_IMAGES = BACKEND != "ollama"
 
 
 class LLMError(RuntimeError):
@@ -46,13 +47,18 @@ def name() -> str:
     }.get(BACKEND, f"{CLAUDE_MODEL} (Claude API)")
 
 
-def structured(system: str, prompt: str, schema, effort: str = "medium"):
-    """One call whose reply is validated against `schema` (a Pydantic model)."""
+def structured(system: str, prompt: str, schema, effort: str = "medium", images=None):
+    """One call whose reply is validated against `schema`. `images` = [(mime_type, bytes)]."""
+    images = list(images or []) if SUPPORTS_IMAGES else []
     if BACKEND == "claude":
-        return _claude_structured(system, prompt, schema, effort)
+        return _claude_structured(system, prompt, schema, effort, images)
     if BACKEND == "ollama":
         return _ollama_structured(system, prompt, schema, effort)
-    return _gemini_structured(system, prompt, schema, effort)
+    return _gemini_structured(system, prompt, schema, effort, images)
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
 
 
 # ------------------------------------------------------------------ Gemini ---
@@ -77,16 +83,18 @@ def _inline_refs(schema: dict) -> dict:
     return walk(schema)
 
 
-def _gemini_structured(system, prompt, schema, effort):
+def _gemini_structured(system, prompt, schema, effort, images):
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise LLMError(
             "No GEMINI_API_KEY set. Get a free key at https://aistudio.google.com/apikey "
             "and add it as a secret named GEMINI_API_KEY."
         )
+    parts = [{"inline_data": {"mime_type": m, "data": _b64(d)}} for m, d in images]
+    parts.append({"text": prompt})
     body = {
         "system_instruction": {"parts": [{"text": system}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseFormat": {"text": {"mimeType": "APPLICATION_JSON",
                                         "schema": _inline_refs(schema.model_json_schema())}},
@@ -118,8 +126,8 @@ def _gemini_structured(system, prompt, schema, effort):
             raise LLMError(f"Gemini error {r.status_code}: {r.text[:400]}")
         data = r.json()
         cand = (data.get("candidates") or [{}])[0]
-        parts = (cand.get("content") or {}).get("parts") or []
-        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        out_parts = (cand.get("content") or {}).get("parts") or []
+        text = "".join(p.get("text", "") for p in out_parts if not p.get("thought"))
         if not text:
             reason = cand.get("finishReason") or (data.get("promptFeedback") or {}).get("blockReason")
             raise LLMError(f"Gemini returned no answer ({reason}).")
@@ -140,14 +148,14 @@ def _ollama_structured(system, prompt, schema, effort):
             {"role": "system", "content": system},
             {"role": "user", "content": prompt + "\n\nReply with JSON only."},
         ],
-        "format": schema.model_json_schema(),  # Ollama constrains output to this schema
+        "format": schema.model_json_schema(),
         "stream": False,
         "options": {"num_ctx": NUM_CTX, "temperature": 0.7 if effort == "high" else 0.3},
     }
     if "qwen3" in LOCAL_MODEL:
-        body["think"] = effort == "high"  # reasoning only for the writing step; it's slow on CPU
+        body["think"] = effort == "high"
     last_err = None
-    for _ in range(2):  # small models occasionally emit invalid JSON; retry once
+    for _ in range(2):
         try:
             r = requests.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=1800)
         except requests.ConnectionError:
@@ -162,7 +170,7 @@ def _ollama_structured(system, prompt, schema, effort):
         content = r.json().get("message", {}).get("content", "")
         try:
             return schema.model_validate_json(content)
-        except Exception as e:  # pydantic.ValidationError or JSON error
+        except Exception as e:
             last_err = e
     raise LLMError(f"Local model returned invalid output: {last_err}")
 
@@ -182,66 +190,23 @@ def _claude():
     return _client
 
 
-def _check(resp):
-    if resp.stop_reason == "refusal":
-        raise LLMError("Claude declined this request.")
-    if resp.stop_reason == "max_tokens":
-        raise LLMError("Response was cut off (max_tokens).")
-
-
-def _claude_structured(system, prompt, schema, effort):
+def _claude_structured(system, prompt, schema, effort, images):
+    content = [{"type": "image", "source": {"type": "base64", "media_type": m, "data": _b64(d)}}
+               for m, d in images]
+    content.append({"type": "text", "text": prompt})
     resp = _claude().beta.messages.parse(
         model=CLAUDE_MODEL,
         max_tokens=16000,
         system=system,
-        messages=[{"role": "user", "content": prompt}],
+        messages=[{"role": "user", "content": content}],
         output_format=schema,
         output_config={"effort": effort},
         **FALLBACK,
     )
-    _check(resp)
+    if resp.stop_reason == "refusal":
+        raise LLMError("Claude declined this request.")
+    if resp.stop_reason == "max_tokens":
+        raise LLMError("Response was cut off (max_tokens).")
     if resp.parsed_output is None:
         raise LLMError("No structured output returned.")
     return resp.parsed_output
-
-
-def claude_web_search(system: str, prompt: str, allowed_domains=None, max_uses: int = 6):
-    """Claude backend only: let Claude run web searches. Returns (text, [(url, title)])."""
-    tool = {"type": "web_search_20260318", "name": "web_search", "max_uses": max_uses}
-    if allowed_domains:
-        tool["allowed_domains"] = allowed_domains
-    messages = [{"role": "user", "content": prompt}]
-    content = []
-    for _ in range(4):  # continue if the server pauses a long tool turn
-        resp = _claude().beta.messages.create(
-            model=CLAUDE_MODEL,
-            max_tokens=16000,
-            system=system,
-            messages=messages,
-            tools=[tool],
-            output_config={"effort": "medium"},
-            **FALLBACK,
-        )
-        _check(resp)
-        content = list(resp.content)
-        if resp.stop_reason != "pause_turn":
-            break
-        messages = [messages[0], {"role": "assistant", "content": content}]
-
-    text = "".join(getattr(b, "text", "") for b in content if b.type == "text")
-    seen = []
-    for b in content:
-        if b.type == "web_search_tool_result" and isinstance(b.content, list):
-            seen += [(r.url, r.title) for r in b.content if getattr(r, "url", None)]
-    return text, seen
-
-
-def extract_json_array(text: str):
-    m = re.search(r"\[.*\]", text, re.S)
-    if not m:
-        return []
-    try:
-        data = json.loads(m.group(0))
-        return data if isinstance(data, list) else []
-    except json.JSONDecodeError:
-        return []
