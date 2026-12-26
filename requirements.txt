@@ -1,0 +1,7 @@
+streamlit>=1.40
+requests>=2.31
+beautifulsoup4>=4.12
+pydantic>=2.0
+ddgs>=9.0
+# only needed for the optional paid backend (ENGINE_BACKEND=claude)
+anthropic>=2.20
