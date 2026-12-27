@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["ENGINE_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
@@ -127,5 +128,39 @@ with connect() as c:
 assert "add a section on costs" in newest
 past = [b for b in at.sidebar.button if b.key and b.key.startswith("open")]
 assert len(past) == 3, "sidebar lists all articles"
+
+# 7. LinkedIn finder: filters, dates, comment drafts
+from engine import linkedin  # noqa: E402
+
+now_id = (int(time.time() * 1000) - 86400_000) << 22
+old_id = 1600000000000 << 22
+HITS = [
+    {"href": f"https://fr.linkedin.com/posts/jo_close-activity-{now_id}-ab?utm=1", "title": "Finance automation wins", "body": "Our close got faster"},
+    {"href": f"https://www.linkedin.com/posts/al_x-activity-{old_id}-cd", "title": "Finance automation old", "body": ""},
+    {"href": "https://www.linkedin.com/pulse/finance-automation-guide", "title": "Finance automation guide", "body": "Steps"},
+    {"href": "https://www.linkedin.com/posts/job-ad", "title": "Jobs in Dakar", "body": "Apply now"},
+    {"href": "https://www.linkedin.com/in/someone", "title": "Finance automation person", "body": ""},
+    {"href": "https://linkedin.com.evil.test/posts/x", "title": "Finance automation", "body": ""},
+]
+linkedin._search = lambda q, b, t: HITS
+linkedin.time = type("T", (), {"sleep": staticmethod(lambda s: None)})
+posts = linkedin.find_posts(["finance automation", " "])
+assert [p["kind"] for p in posts] == ["post", "article"], posts
+assert posts[0]["url"].startswith("https://www.linkedin.com/posts/jo_close") and "?" not in posts[0]["url"]
+assert posts[0]["date"] and not posts[1]["date"]
+assert len(linkedin.find_posts(["finance automation"], recent_only=False)) == 3, "older post kept"
+
+next(b for b in at.sidebar.button if "LinkedIn" in b.label).click().run()
+assert not at.exception, at.exception
+at.text_area(key="topics").input("finance automation")
+next(b for b in at.button if b.label == "Find posts").click().run()
+assert not at.exception, at.exception
+n = len(fakes.REQUESTS)
+next(b for b in at.button if b.label == "Draft comments").click().run()
+assert not at.exception, at.exception
+assert len(fakes.REQUESTS) == n + 1 and "Our close got faster" in last_prompt()
+assert sum("fake comments" in c.value for c in at.code) == 3
+at.sidebar.button[0].click().run()
+assert any(b.label == "Generate article" for b in at.button), "New article leaves the LinkedIn page"
 
 print(f"OK [{llm.BACKEND}]  {len(fakes.REQUESTS)} model calls")

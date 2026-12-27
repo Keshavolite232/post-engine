@@ -17,7 +17,7 @@ try:
 except Exception:  # no secrets configured (e.g. running locally)
     pass
 
-from engine import db as dbmod, llm, writer  # noqa: E402
+from engine import db as dbmod, linkedin, llm, writer  # noqa: E402
 from engine.db import connect  # noqa: E402
 
 # ---- optional password (Streamlit's own "only specific people" sharing is better) -
@@ -35,12 +35,18 @@ if PW and not st.session_state.get("ok"):
 
 def open_article(aid):
     st.session_state.aid = aid
+    st.session_state.view = "article"
+
+
+def open_linkedin():
+    st.session_state.view = "linkedin"
 
 
 # ---- sidebar: new / past articles, backup -----------------------------------------
 with st.sidebar:
     st.title("✍️ Article Generator")
     st.button("➕ New article", on_click=open_article, args=(None,), use_container_width=True, type="primary")
+    st.button("💬 Find LinkedIn posts", on_click=open_linkedin, use_container_width=True)
     past = writer.list_articles()
     if past:
         st.caption("Your articles")
@@ -67,6 +73,53 @@ with st.sidebar:
             shutil.move(tmp, dbmod.DB_PATH)
             st.session_state.aid = None
             st.rerun()
+
+# ---- LinkedIn posts to comment on ---------------------------------------------------
+if st.session_state.get("view") == "linkedin":
+    st.header("Find LinkedIn posts to comment on")
+    st.caption("Finds public LinkedIn posts and articles through search engines and drafts comments. "
+               "You post them yourself; the app never signs in to LinkedIn.")
+    with st.form("find"):
+        topics = st.text_area(f"Topics (one per line, up to {linkedin.MAX_TOPICS})", key="topics",
+                              placeholder="month-end close automation\nPower BI")
+        recent = st.checkbox("Past month only", value=True)
+        search = st.form_submit_button("Find posts", type="primary")
+    if search:
+        with st.status("Searching…", expanded=True) as box:
+            try:
+                st.session_state.posts = linkedin.find_posts(topics.splitlines(), recent, log=box.write)
+                st.session_state.comments = {}
+                box.update(label="Search finished", state="complete", expanded=False)
+            except Exception as e:
+                box.update(label="Search failed", state="error")
+                st.error(f"{e}")
+
+    posts = st.session_state.get("posts")
+    if posts == []:
+        st.info("Nothing found. Free search is patchy: try shorter topics, untick “Past month only”, "
+                "or search again in a minute.")
+    drafts = st.session_state.setdefault("comments", {})
+    for post in posts or []:
+        url = post["url"]
+        with st.container(border=True):
+            st.markdown("**" + post["title"].replace("[", "(").replace("]", ")").replace("*", "") + "**")
+            st.caption(f"{post['kind'].title()} · {post['date'] or 'date unknown'} · {post['topic']}")
+            st.text(post["snippet"])
+            st.link_button("Open on LinkedIn", url)
+            with st.expander("Draft comments", expanded=url in drafts):
+                full = st.text_area("Paste the post's text for better comments (optional)", key=f"full{url}")
+                angle = st.text_input("What do you want to say? (optional)", key=f"angle{url}")
+                if st.button("Draft comments", key=f"draft{url}"):
+                    with st.spinner("Drafting…"):
+                        try:
+                            drafts[url] = linkedin.draft_comments(post, full, angle)
+                        except Exception as e:
+                            st.error(f"{e}")
+                if url in drafts:
+                    for comment in drafts[url].comments:
+                        st.code(comment, language=None, wrap_lines=True)
+                    st.caption(drafts[url].note)
+    st.stop()
 
 aid = st.session_state.get("aid")
 article = writer.get_article(aid) if aid else None

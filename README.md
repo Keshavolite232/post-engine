@@ -8,6 +8,7 @@ request ("make it shorter", "add a section on costs", "punchier title").
 |---|---|
 | `streamlit_app.py` | The web page: inputs, the article, the revision chat, past articles, backup/restore. |
 | `engine/writer.py` | Reads the links, searches recent news when you give keywords but no links, writes the article and applies chat revisions. |
+| `engine/linkedin.py` | Finds public LinkedIn posts and articles on your topics and drafts comments for you to paste. |
 | `engine/crawler.py` | Fetches article text politely (follows robots.txt, rate-limits, never fetches linkedin.com). |
 | `engine/llm.py` | Talks to the AI model: Gemini free tier by default, or a local Ollama model, or the paid Claude API. |
 
@@ -16,6 +17,15 @@ and the pictures, and to credit and list its sources. It can still make mistakes
 before you publish it. LinkedIn links, paywalled pages and sites that block automated
 reading can't be fetched; the app tells you which ones failed. For those, paste the important text
 into the notes box.
+
+## Finding LinkedIn posts to comment on
+**Find LinkedIn posts** in the sidebar takes up to 5 topics and lists matching public posts and
+articles, newest first, with a button that drafts three comments for each. You open the post and
+paste the comment yourself.
+
+It uses free search engines, because LinkedIn forbids automated scrolling and can restrict accounts
+that do it. So it can't see your feed or connections-only posts, very new posts may be missing, and
+the AI sees only a short snippet unless you paste the post's text in.
 
 ## Put it online for free (Streamlit Community Cloud + Gemini free tier)
 

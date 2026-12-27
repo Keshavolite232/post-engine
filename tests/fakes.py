@@ -1,11 +1,13 @@
 """Offline test doubles: a fake Claude API and a fake news site, so the whole pipeline
 can be exercised without an API key or network. Not used in normal operation."""
 import json
+import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-API_PORT, SITE_PORT = 8799, 8765
+API_PORT = int(os.environ.get("FAKE_API_PORT", "8799"))
+SITE_PORT = int(os.environ.get("FAKE_SITE_PORT", "8765"))  # change both to run tests side by side
 REQUESTS = []  # captured API request bodies + headers
 
 ARTICLES = {
