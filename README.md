@@ -19,7 +19,8 @@ reading can't be fetched; the app tells you which ones failed. For those, paste 
 into the notes box.
 
 ## Finding LinkedIn posts to comment on
-**Find LinkedIn posts** in the sidebar takes up to 5 topics and lists matching public posts and
+The finder is on the first page, under the article form, and on its own page through
+**Find LinkedIn posts** in the sidebar. It takes up to 5 topics and lists matching public posts and
 articles, newest first, with a button that drafts three comments for each. You open the post and
 paste the comment yourself.
 

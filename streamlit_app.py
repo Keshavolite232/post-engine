@@ -75,7 +75,7 @@ with st.sidebar:
             st.rerun()
 
 # ---- LinkedIn posts to comment on ---------------------------------------------------
-if st.session_state.get("view") == "linkedin":
+def linkedin_section():
     st.header("Find LinkedIn posts to comment on")
     st.caption("Finds public LinkedIn posts and articles through search engines and drafts comments. "
                "You post them yourself; the app never signs in to LinkedIn.")
@@ -119,6 +119,10 @@ if st.session_state.get("view") == "linkedin":
                     for comment in drafts[url].comments:
                         st.code(comment, language=None, wrap_lines=True)
                     st.caption(drafts[url].note)
+
+
+if st.session_state.get("view") == "linkedin":
+    linkedin_section()
     st.stop()
 
 aid = st.session_state.get("aid")
@@ -149,6 +153,9 @@ if not article:
             except Exception as e:
                 box.update(label="Couldn't write the article", state="error")
                 st.error(f"{e}")
+
+    st.divider()
+    linkedin_section()
 
 # ---- article + chat ----------------------------------------------------------------
 else:

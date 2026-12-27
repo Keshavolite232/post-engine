@@ -162,5 +162,12 @@ assert len(fakes.REQUESTS) == n + 1 and "Our close got faster" in last_prompt()
 assert sum("fake comments" in c.value for c in at.code) == 3
 at.sidebar.button[0].click().run()
 assert any(b.label == "Generate article" for b in at.button), "New article leaves the LinkedIn page"
+assert any(b.label == "Find posts" for b in at.button), "finder is on the first page too"
+at.text_area(key="topics").input("finance automation")
+next(b for b in at.button if b.label == "Find posts").click().run()
+assert not at.exception, at.exception
+next(b for b in at.button if b.label == "Draft comments").click().run()
+assert not at.exception and sum("fake comments" in c.value for c in at.code) == 3
+assert any(b.label == "Generate article" for b in at.button), "still on the first page"
 
 print(f"OK [{llm.BACKEND}]  {len(fakes.REQUESTS)} model calls")
